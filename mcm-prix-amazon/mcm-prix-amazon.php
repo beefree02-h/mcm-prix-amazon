@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Prix Amazon Creators
  * Description: Affiche des prix Amazon actualisés via l'API Creators avec le shortcode [prix asin="..."]. Bascule automatiquement vers un lien simple si le prix n'est plus à jour. Mises à jour automatiques depuis GitHub.
- * Version:     1.5.0
+ * Version:     1.5.1
  * Requires PHP: 7.4
  * Requires at least: 5.8
  * License: GPL-2.0-or-later
@@ -16,7 +16,7 @@ if (!defined('ABSPATH')) {
 
 final class MCM_Prix
 {
-    const VERSION      = '1.5.0';
+    const VERSION      = '1.5.1';
     const REFRESH_CHOICES = [10, 15, 20, 30, 45, 55]; // minutes ; un prix reste valable 1 h (TTL)
     const SLUG         = 'mcm-prix-amazon';
 
@@ -816,6 +816,14 @@ final class MCM_Prix
         return ['missing' => $missing, 'dev' => $dev];
     }
 
+    /** Rapport pour les e-mails : seulement les produits sans offre. Les écarts de prix restent visibles dans les réglages et le tableau « Prix suivis ». */
+    private static function mail_report()
+    {
+        $rep        = self::watch_report();
+        $rep['dev'] = [];
+        return $rep;
+    }
+
     private static function money($v)
     {
         return number_format((float) $v, 2, ',', ' ') . ' €';
@@ -888,9 +896,6 @@ final class MCM_Prix
         }
         if ((int) ($d['missing_count'] ?? 0) > 0) {
             $red[] = (int) $d['missing_count'] . ' produit(s) sans offre';
-        }
-        if ((int) ($d['deviation_count'] ?? 0) > 0) {
-            $orange[] = (int) $d['deviation_count'] . ' écart(s) de prix';
         }
         $tag   = $red ? '🔴 À VOIR' : ($orange ? '🟠 À VOIR' : '🟢 OK');
         $lines = [$tag . ' — ' . $host . ' : v' . $d['plugin_version'] . ', ' . (int) ($d['asin_count'] ?? 0) . ' produits suivis, actualisation toutes les ' . (int) ($d['refresh_minutes'] ?? 30) . ' min'];
@@ -992,9 +997,6 @@ final class MCM_Prix
             }
             foreach ((array) ($d['missing'] ?? []) as $r) {
                 $flagged[$host . '|' . $r['asin'] . '|m'] = ['host' => $host, 'type' => 'm', 'd' => $r];
-            }
-            foreach ((array) ($d['deviations'] ?? []) as $r) {
-                $flagged[$host . '|' . $r['asin'] . '|d'] = ['host' => $host, 'type' => 'd', 'd' => $r];
             }
         }
         $state = get_option(self::OPT_PILOT, null);
@@ -1106,7 +1108,7 @@ final class MCM_Prix
         if (self::opt('new_alert') !== '1' || !self::configured() || self::opt('pilot') === '1') {
             return;
         }
-        $rep      = self::watch_report();
+        $rep      = self::mail_report();
         $status   = (array) get_option(self::OPT_STATUS, []);
         $notified = (array) ($status['notified'] ?? []);
         $flagged  = [];
@@ -1166,7 +1168,7 @@ final class MCM_Prix
         if (!$manual && (self::opt('digest') !== '1' || !self::configured())) {
             return ['sent' => false, 'to' => '', 'error' => ''];
         }
-        $rep = self::watch_report();
+        $rep = self::mail_report();
         if (!$manual && !$rep['missing'] && !$rep['dev']) {
             return ['sent' => false, 'to' => '', 'error' => ''];
         }

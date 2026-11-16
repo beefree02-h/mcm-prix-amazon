@@ -1,9 +1,9 @@
 {
-  "version": "1.5.0",
-  "package": "https://raw.githubusercontent.com/beefree02-h/mcm-prix-amazon/main/dist/mcm-prix-amazon-1.5.0.zip",
-  "sha256": "46c2d8849a4769484a74786ce79461610b38619ec0a93e7a200517b6488493fe",
+  "version": "1.5.1",
+  "package": "https://raw.githubusercontent.com/beefree02-h/mcm-prix-amazon/main/dist/mcm-prix-amazon-1.5.1.zip",
+  "sha256": "267b90843daac5751accaa9aa5e71df15076bc76e82eafe6652a01c86e9cb306",
   "homepage": "https://github.com/beefree02-h/mcm-prix-amazon",
   "requires": "5.8",
   "requires_php": "7.4",
-  "changelog": "- Nouveau réglage « Décalage de démarrage » (0 à 55 minutes, 0 par défaut) : étale les actualisations des sites dans le temps pour éviter qu'ils interrogent Amazon au même moment (limites de débit, erreurs 429). Pris en compte dès l'enregistrement : la tâche est replanifiée."
+  "changelog": "- Les écarts de prix ne sont plus envoyés par e-mail : ni dans le bilan du lundi, ni dans la synthèse « produits à surveiller », ni dans les alertes. Seuls les produits sans offre y figurent.\n- Les écarts de prix restent visibles dans les réglages (bloc « À surveiller ») et dans le tableau « Prix suivis », avec la case et le seuil habituels."
 }

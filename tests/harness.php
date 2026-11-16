@@ -244,6 +244,15 @@ $meta = get_option('mcm_prix_meta'); $meta['B0GQVBWMN8']['missing_since'] = 0; u
 unset($GLOBALS['__mail']); MCM_Prix::send_digest();
 check('rien à signaler : aucun e-mail', !isset($GLOBALS['__mail']));
 
+// écarts de prix : jamais dans les e-mails (1.5.1), toujours dans le suivi
+$meta = get_option('mcm_prix_meta'); $meta['B0GQVBWMN8']['missing_since'] = time() - 5 * 86400; $meta['B0GHN39ZGJ']['ref'] = 200.0; update_option('mcm_prix_meta', $meta);
+check('1.5.1 : l\'écart de prix reste dans le suivi', !empty(MCM_Prix::watch_report()['dev']));
+unset($GLOBALS['__mail']); MCM_Prix::send_digest();
+check('1.5.1 : synthèse sans écart de prix', isset($GLOBALS['__mail']) && strpos($GLOBALS['__mail'][2], 'S\'ÉCARTENT') === false && strpos($GLOBALS['__mail'][2], '🟠') === false);
+$ov = implode("\n", (new ReflectionMethod('MCM_Prix', 'overview_lines'))->invoke(null, ['site' => 'x.test', 'plugin_version' => MCM_Prix::VERSION, 'configured' => true, 'refresh_minutes' => 30, 'last_refresh_ok' => date('c', time() - 600), 'last_error' => '', 'cron_late_minutes' => 0, 'wp_cron_disabled' => false, 'asin_count' => 10, 'missing_count' => 0, 'deviation_count' => 12, 'last_digest_ok' => null]));
+check('1.5.1 : bilan sans ligne d\'écart de prix, site en ordre', strpos($ov, 'écart') === false && strpos($ov, '🟢 OK') !== false);
+$meta['B0GQVBWMN8']['missing_since'] = 0; $meta['B0GHN39ZGJ']['ref'] = 340.0; update_option('mcm_prix_meta', $meta);
+
 // envoi manuel : part même sans rien à signaler, même si la synthèse automatique est désactivée
 $st = get_option('mcm_prix_settings'); $st['digest'] = '0'; update_option('mcm_prix_settings', $st);
 unset($GLOBALS['__mail']); $r = MCM_Prix::send_digest(true);
@@ -374,7 +383,8 @@ unset($GLOBALS['__mail']); MCM_Prix::pilot_daily_alert();
 check('pilote quotidien : rien de nouveau -> aucun e-mail', !isset($GLOBALS['__mail']));
 $GLOBALS['__http_get'] = [$mk('a.test', [['asin' => 'AAAAAAAAAA', 'err' => '', 'since' => 1, 'name' => 'Perceuse A', 'posts' => [['title' => 'Art A', 'url' => 'https://a.test/wp-admin/post.php?post=1&action=edit']]]]), $mk('b.test', [['asin' => 'BBBBBBBBBB', 'err' => 'ItemNotAccessible', 'since' => 1, 'name' => 'Niveau B', 'posts' => [['title' => 'Art B l&rsquo;atelier', 'url' => 'https://b.test/wp-admin/post.php?post=2&action=edit']]]], [['asin' => 'CCCCCCCCCC', 'ref' => 100.0, 'cur' => 60.0, 'pct' => -40, 'posts' => []]])];
 unset($GLOBALS['__mail']); $r = MCM_Prix::pilot_daily_alert();
-check('pilote quotidien : nouveau problème -> UN e-mail pour tous les sites', isset($GLOBALS['__mail']) && $r['sent'] === true && strpos($GLOBALS['__mail'][1], '2 nouveau(x)') !== false && strpos($GLOBALS['__mail'][2], 'b.test') !== false && strpos($GLOBALS['__mail'][2], '🔴 Niveau B (BBBBBBBBBB)') !== false && strpos($GLOBALS['__mail'][2], '🟠 CCCCCCCCCC') !== false);
+check('pilote quotidien : nouveau problème -> UN e-mail pour tous les sites', isset($GLOBALS['__mail']) && $r['sent'] === true && strpos($GLOBALS['__mail'][1], '1 nouveau(x)') !== false && strpos($GLOBALS['__mail'][2], 'b.test') !== false && strpos($GLOBALS['__mail'][2], '🔴 Niveau B (BBBBBBBBBB)') !== false);
+check('pilote quotidien : les écarts de prix ne sont plus envoyés', strpos($GLOBALS['__mail'][2], 'CCCCCCCCCC') === false && strpos($GLOBALS['__mail'][2], '🟠') === false);
 check('pilote quotidien : le site déjà connu (a.test) n\'est pas répété', strpos($GLOBALS['__mail'][2], 'AAAAAAAAAA') === false && strpos($GLOBALS['__mail'][2], 'AAA') === false);
 $GLOBALS['__http_get'] = [$mk('a.test', [['asin' => 'AAAAAAAAAA', 'err' => '', 'since' => 1, 'posts' => []], ['asin' => 'DDDDDDDDDD', 'err' => '', 'since' => 1, 'posts' => []]]), $mk('b.test', [['asin' => 'BBBBBBBBBB', 'err' => '', 'since' => 1, 'posts' => []]], [['asin' => 'CCCCCCCCCC', 'ref' => 100.0, 'cur' => 60.0, 'pct' => -40, 'posts' => []]])];
 unset($GLOBALS['__mail']); MCM_Prix::pilot_daily_alert();

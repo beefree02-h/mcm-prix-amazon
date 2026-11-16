@@ -1,5 +1,9 @@
 # Journal des versions
 
+## 1.5.1
+- Les écarts de prix ne sont plus envoyés par e-mail : ni dans le bilan du lundi, ni dans la synthèse « produits à surveiller », ni dans les alertes. Seuls les produits sans offre y figurent.
+- Les écarts de prix restent visibles dans les réglages (bloc « À surveiller ») et dans le tableau « Prix suivis », avec la case et le seuil habituels.
+
 ## 1.5.0
 - Nouveau réglage « Décalage de démarrage » (0 à 55 minutes, 0 par défaut) : étale les actualisations des sites dans le temps pour éviter qu'ils interrogent Amazon au même moment (limites de débit, erreurs 429). Pris en compte dès l'enregistrement : la tâche est replanifiée.
 
