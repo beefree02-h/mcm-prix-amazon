@@ -69,3 +69,10 @@ PRIX AMAZON CREATORS — mode d'emploi (version 1.1)
    - L'accès à l'API exige au moins 10 ventes qualifiantes sur 30 jours glissants (tous les tags
      du compte comptent ensemble). En cas de perte d'accès, le plugin bascule seul sur les liens.
    - Désinstaller l'extension supprime ses réglages et son cache.
+
+9. PHOTOS PRODUIT (désactivé par défaut)
+   Cocher « Photos produit » dans les réglages, puis dans l'article :
+       [photo asin="B0GHN39ZGJ" alt="Nom du produit" largeur="260"]
+   (lien="0" : image non cliquable.) L'image reste hébergée chez Amazon ; sans actualisation
+   depuis 23 h, elle disparaît. La première apparaît après l'actualisation suivante
+   (bouton « Actualiser maintenant »).

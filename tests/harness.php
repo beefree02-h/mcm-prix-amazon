@@ -551,5 +551,43 @@ check('tableau : filtre par article et recherche', strpos($page3, 'id="mcm-art"'
 check('tableau : en-têtes triables', substr_count($page3, 'data-col=') >= 7);
 if (getenv('DUMP_PAGE')) { file_put_contents(getenv('DUMP_PAGE'), $page3); }
 
+// --- 11. Photos (v1.6.0) ----------------------------------------------------------------------
+$GLOBALS['__opts'] = ['admin_email' => 'admin@example.test'];
+$GLOBALS['__trans'] = []; $GLOBALS['__calls'] = [];
+$base = ['client_id' => 'id', 'client_secret' => 's', 'partner_tag' => 'x-21', 'marketplace' => 'www.amazon.fr', 'version' => '3.2'];
+update_option('mcm_prix_settings', $base);
+$A = 'B0GHN39ZGJ';
+$U = 'https://m.media-amazon.com/images/I/41abc.jpg';
+$withImg = $item($A); $withImg['images'] = ['primary' => ['large' => ['url' => $U, 'width' => 500, 'height' => 500]]];
+$run = function ($resp) { $GLOBALS['__trans'] = []; $GLOBALS['__calls'] = []; $GLOBALS['__http'] = [['code' => 200, 'body' => json_encode(['access_token' => 'T'])], $resp]; MCM_Prix::refresh_all(); };
+$ok = fn($it) => ['code' => 200, 'body' => json_encode(['itemResults' => ['items' => [$it]]])];
+check('photos désactivées : rien affiché, ASIN non suivi', MCM_Prix::photo_shortcode(['asin' => $A]) === '' && !get_option('mcm_prix_asins'));
+MCM_Prix::shortcode(['asin' => $A]); $run($ok($withImg));
+check('photos désactivées : images non demandées à l\'API', strpos($GLOBALS['__calls'][1]['args']['body'], 'images.') === false);
+update_option('mcm_prix_settings', $base + ['photos' => '1']);
+$run($ok($withImg));
+check('photos activées : images demandées', strpos($GLOBALS['__calls'][1]['args']['body'], 'images.primary.large') !== false);
+$h = MCM_Prix::photo_shortcode(['asin' => $A, 'alt' => 'Mini PC', 'largeur' => '260']);
+check('photo récente : URL Amazon, alt, largeur, lien affilié', strpos($h, $U) !== false && strpos($h, 'alt="Mini PC"') !== false && strpos($h, '260px') !== false && strpos($h, 'linkCode=ogi') !== false);
+check('échéance navigateur = relevé + 23 h', preg_match('/data-img-exp="(\d+)"/', $h, $m) && abs($m[1] - time() - 82800) < 5);
+check('comptage : 1 affichable', MCM_Prix::photo_counts() === ['valid' => 1, 'expired' => 0, 'none' => 0]);
+$c = get_option('mcm_prix_cache'); $c[$A]['img']['ts'] = time() - 3600; update_option('mcm_prix_cache', $c); $old = $c[$A]['img']['ts'];
+$run(['code' => 429, 'body' => '{}']);
+check('échec API : date de la photo inchangée', get_option('mcm_prix_cache')[$A]['img']['ts'] === $old);
+$c = get_option('mcm_prix_cache'); $c[$A]['img']['ts'] = time() - 82801; update_option('mcm_prix_cache', $c);
+check('plus de 23 h : aucune image', MCM_Prix::photo_shortcode(['asin' => $A]) === '');
+check('comptage : 1 expirée', MCM_Prix::photo_counts()['expired'] === 1);
+$run($ok($withImg));
+check('API rétablie : photo de retour', strpos(MCM_Prix::photo_shortcode(['asin' => $A]), $U) !== false);
+$run($ok($item($A)));
+check('réponse valide sans image : photo retirée', MCM_Prix::photo_shortcode(['asin' => $A]) === '' && MCM_Prix::photo_counts()['none'] === 1);
+$bad = $withImg; $bad['images']['primary']['large']['url'] = 'https://media-amazon.com.evil.test/x.jpg';
+check('URL hors Amazon refusée', MCM_Prix::extract_image($bad) === null);
+$GLOBALS['__content'][7] = '[photo asin="' . $A . '" alt="Nom Photo"]';
+check('nom du produit lu dans l\'alt du shortcode photo', $nom->invoke(null, $A, [$A => ['posts' => [7]]]) === 'Nom Photo');
+$run($ok($withImg));
+eval('function is_feed() { return true; }');
+check('flux RSS : pas de photo', MCM_Prix::photo_shortcode(['asin' => $A]) === '');
+
 echo "\n" . ($fail === 0 ? "TOUS LES TESTS PASSENT" : "$fail ÉCHEC(S)") . "\n";
 exit($fail === 0 ? 0 : 1);

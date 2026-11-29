@@ -1,5 +1,10 @@
 # Journal des versions
 
+## 1.6.0
+- Photos produit : shortcode `[photo asin="..."]`, désactivé par défaut (réglage « Photos produit »).
+- Image servie par Amazon, retirée après 23 h sans actualisation (côté serveur et côté navigateur), jamais dans les flux RSS.
+- Adresse de contrôle et bilan du lundi : nombre de photos affichables, expirées ou sans image.
+
 ## 1.5.1
 - Les écarts de prix ne sont plus envoyés par e-mail : ni dans le bilan du lundi, ni dans la synthèse « produits à surveiller », ni dans les alertes. Seuls les produits sans offre y figurent.
 - Les écarts de prix restent visibles dans les réglages (bloc « À surveiller ») et dans le tableau « Prix suivis », avec la case et le seuil habituels.

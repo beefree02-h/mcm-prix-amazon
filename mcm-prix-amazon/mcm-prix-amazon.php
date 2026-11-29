@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Prix Amazon Creators
  * Description: Affiche des prix Amazon actualisés via l'API Creators avec le shortcode [prix asin="..."]. Bascule automatiquement vers un lien simple si le prix n'est plus à jour. Mises à jour automatiques depuis GitHub.
- * Version:     1.5.1
+ * Version:     1.6.0
  * Requires PHP: 7.4
  * Requires at least: 5.8
  * License: GPL-2.0-or-later
@@ -16,7 +16,7 @@ if (!defined('ABSPATH')) {
 
 final class MCM_Prix
 {
-    const VERSION      = '1.5.1';
+    const VERSION      = '1.6.0';
     const REFRESH_CHOICES = [10, 15, 20, 30, 45, 55]; // minutes ; un prix reste valable 1 h (TTL)
     const SLUG         = 'mcm-prix-amazon';
 
@@ -38,6 +38,10 @@ final class MCM_Prix
     const TTL       = 3600;
     // Marge de sécurité : un prix plus vieux que ça n'est plus affiché au rendu serveur.
     const FRESH_MAX = 3300;
+
+    // Photos : URL fournie par l'API conservée 24 h au plus (confirmation Amazon), retirée à 23 h par marge.
+    const IMG_TTL   = 86400;
+    const IMG_MAX   = 82800;
 
     const API_BASE    = 'https://creatorsapi.amazon';
     const DAILY_QUOTA = 8640;
@@ -64,6 +68,7 @@ final class MCM_Prix
     public static function init()
     {
         add_shortcode('prix', [__CLASS__, 'shortcode']);
+        add_shortcode('photo', [__CLASS__, 'photo_shortcode']);
         add_filter('cron_schedules', [__CLASS__, 'cron_schedules']);
         add_action(self::CRON_HOOK, [__CLASS__, 'refresh_all']);
         add_action(self::CRON_DIGEST, [__CLASS__, 'cron_weekly']);
@@ -180,6 +185,28 @@ final class MCM_Prix
         return $out;
     }
 
+    /** Compte des photos utilisées dans les articles : affichables, expirées, sans image. */
+    public static function photo_counts()
+    {
+        $c     = ['valid' => 0, 'expired' => 0, 'none' => 0];
+        $cache = (array) get_option(self::OPT_CACHE, []);
+        $meta  = (array) get_option(self::OPT_META, []);
+        foreach (array_keys((array) get_option(self::OPT_ASINS, [])) as $a) {
+            if (empty($meta[$a]['photo'])) {
+                continue;
+            }
+            $img = $cache[$a]['img'] ?? null;
+            if (!$img) {
+                $c['none']++;
+            } elseif (time() - (int) $img['ts'] < self::IMG_MAX) {
+                $c['valid']++;
+            } else {
+                $c['expired']++;
+            }
+        }
+        return $c;
+    }
+
     /** État du site sous forme de tableau (utilisé par l'adresse de contrôle et par le bilan du site pilote). */
     public static function status_data()
     {
@@ -208,6 +235,8 @@ final class MCM_Prix
             'last_digest'        => !empty($st['last_digest']) ? wp_date('c', (int) $st['last_digest']) : '',
             'last_digest_ok'     => isset($st['last_digest_ok']) ? (bool) $st['last_digest_ok'] : null,
             'wordpress_version'  => get_bloginfo('version'),
+            'photos_enabled'     => self::opt('photos') === '1',
+            'photos'             => self::photo_counts(),
         ];
         return $res;
     }
@@ -277,6 +306,7 @@ final class MCM_Prix
             'marketplace'    => 'www.amazon.fr',
             'version'        => '3.2',
             'purge_cache'    => '0',
+            'photos'         => '0',
             'fallback_label' => 'Voir l’offre',
             'details_label'  => 'Précisions',
             'legal_text'     => '',
@@ -441,6 +471,9 @@ final class MCM_Prix
                 'offersV2.listings.isBuyBoxWinner',
             ],
         ];
+        if (self::opt('photos') === '1') {
+            $body['resources'][] = 'images.primary.large';
+        }
         $r = wp_remote_post(self::API_BASE . '/catalog/v1/getItems', [
             'timeout' => 20,
             'headers' => [
@@ -485,7 +518,7 @@ final class MCM_Prix
     public static function parse_response(array $data, array $asins)
     {
         $items = $data['itemResults']['items'] ?? ($data['itemsResult']['items'] ?? []);
-        $out   = ['offers' => [], 'urls' => [], 'errors' => []];
+        $out   = ['offers' => [], 'urls' => [], 'images' => [], 'errors' => []];
 
         foreach ($asins as $a) {
             $out['offers'][$a] = null; // par défaut : pas d'offre vérifiable
@@ -496,6 +529,10 @@ final class MCM_Prix
                 continue;
             }
             $out['offers'][$asin] = self::extract_offer($item);
+            $img = self::extract_image($item);
+            if ($img) {
+                $out['images'][$asin] = $img;
+            }
             if (!empty($item['detailPageURL'])) {
                 $out['urls'][$asin] = (string) $item['detailPageURL'];
             }
@@ -511,6 +548,17 @@ final class MCM_Prix
             }
         }
         return $out;
+    }
+
+    /** Photo principale : uniquement une URL https hébergée chez Amazon. */
+    public static function extract_image(array $item)
+    {
+        $i   = $item['images']['primary']['large'] ?? null;
+        $url = is_array($i) ? (string) ($i['url'] ?? '') : '';
+        if (!preg_match('#^https://[a-z0-9.-]+\.(media-amazon|ssl-images-amazon)\.com/#i', $url)) {
+            return null;
+        }
+        return ['url' => $url, 'w' => (int) ($i['width'] ?? 0), 'h' => (int) ($i['height'] ?? 0)];
     }
 
     public static function extract_offer(array $item)
@@ -593,6 +641,10 @@ final class MCM_Prix
                     'url'   => $res['urls'][$asin] ?? ($cache[$asin]['url'] ?? ''),
                     'err'   => $res['errors'][$asin] ?? '',
                 ];
+                // réponse valide sans image : la photo est retirée. En cas d'échec de l'appel, le cache reste tel quel.
+                if (isset($res['images'][$asin])) {
+                    $cache[$asin]['img'] = $res['images'][$asin] + ['ts' => time()];
+                }
                 // suivi : prix de référence (premier prix relevé) et début de l'indisponibilité
                 $m = isset($meta[$asin]) && is_array($meta[$asin]) ? $meta[$asin] : [];
                 if ($offer) {
@@ -693,12 +745,18 @@ final class MCM_Prix
     private static function asins_in_content($content)
     {
         $found = [];
-        if (preg_match_all('/\[prix\b[^\]]*?\basin\s*=\s*["\']?([A-Za-z0-9]{10})["\']?/i', (string) $content, $m)) {
+        if (preg_match_all('/\[(?:prix|photo)\b[^\]]*?\basin\s*=\s*["\']?([A-Za-z0-9]{10})["\']?/i', (string) $content, $m)) {
             foreach ($m[1] as $a) {
                 $found[strtoupper($a)] = true;
             }
         }
         return array_keys($found);
+    }
+
+    private static function photo_asins_in_content($content)
+    {
+        preg_match_all('/\[photo\b[^\]]*?\basin\s*=\s*["\']?([A-Za-z0-9]{10})(?![A-Za-z0-9])/i', (string) $content, $m);
+        return array_values(array_unique(array_map('strtoupper', $m[1])));
     }
 
     public static function on_save_post($post_id, $post)
@@ -714,6 +772,10 @@ final class MCM_Prix
         foreach ($found as $a) {
             self::register_asin($a);
             $m = isset($meta[$a]) && is_array($meta[$a]) ? $meta[$a] : [];
+            if (in_array($a, self::photo_asins_in_content($post->post_content), true)) {
+                $m['photo']  = 1;
+                $meta[$a]    = $m;
+            }
             $p = isset($m['posts']) ? (array) $m['posts'] : [];
             if (!in_array((int) $post_id, $p, true)) {
                 $p[]        = (int) $post_id;
@@ -777,7 +839,8 @@ final class MCM_Prix
                 continue;
             }
             $re = '/<a\b[^>]*\bdp\/' . preg_quote($asin, '/') . '[^>]*>\s*<img\b[^>]*\balt\s*=\s*"([^"]*)"/i';
-            if (preg_match($re, (string) $p->post_content, $m)) {
+            $sc = '/\[photo\b(?=[^\]]*\basin\s*=\s*["\']?' . preg_quote($asin, '/') . '\b)[^\]]*?\balt\s*=\s*"([^"]+)"/i';
+            if (preg_match($re, (string) $p->post_content, $m) || preg_match($sc, (string) $p->post_content, $m)) {
                 $name = trim(html_entity_decode($m[1], ENT_QUOTES, 'UTF-8'));
                 if ($name !== '') {
                     return mb_strlen($name) > 60 ? rtrim(mb_substr($name, 0, 59)) . '…' : $name;
@@ -896,6 +959,10 @@ final class MCM_Prix
         }
         if ((int) ($d['missing_count'] ?? 0) > 0) {
             $red[] = (int) $d['missing_count'] . ' produit(s) sans offre';
+        }
+        $hidden = (int) ($d['photos']['expired'] ?? 0) + (int) ($d['photos']['none'] ?? 0);
+        if (!empty($d['photos_enabled']) && $hidden > 0) {
+            $red[] = $hidden . ' photo(s) non affichée(s)';
         }
         $tag   = $red ? '🔴 À VOIR' : ($orange ? '🟠 À VOIR' : '🟢 OK');
         $lines = [$tag . ' — ' . $host . ' : v' . $d['plugin_version'] . ', ' . (int) ($d['asin_count'] ?? 0) . ' produits suivis, actualisation toutes les ' . (int) ($d['refresh_minutes'] ?? 30) . ' min'];
@@ -1375,6 +1442,48 @@ final class MCM_Prix
         return '<span class="mcm-prix" data-exp="' . $exp . '" data-fb="' . esc_attr($fb) . '">' . $price . $note . '</span>';
     }
 
+    /** [photo asin="..." alt="..." largeur="260" lien="1"] : image servie par Amazon, rien du tout si elle a plus de 23 h. */
+    public static function photo_shortcode($atts)
+    {
+        $a    = shortcode_atts(['asin' => '', 'alt' => '', 'largeur' => '0', 'lien' => '1'], $atts, 'photo');
+        $asin = strtoupper(trim((string) $a['asin']));
+        if (self::opt('photos') !== '1') {
+            return '';
+        }
+        if (!preg_match('/^[A-Z0-9]{10}$/', $asin)) {
+            return current_user_can('edit_posts') ? '<span class="mcm-prix-erreur">[photo : ASIN invalide]</span>' : '';
+        }
+        self::register_asin($asin);
+        $meta = (array) get_option(self::OPT_META, []);
+        if (empty($meta[$asin]['photo'])) {
+            $meta[$asin]          = isset($meta[$asin]) && is_array($meta[$asin]) ? $meta[$asin] : [];
+            $meta[$asin]['photo'] = 1;
+            update_option(self::OPT_META, $meta, false);
+        }
+        // flux RSS : les lecteurs (dont Pinterest) gardent l'image au-delà de 24 h
+        if (function_exists('is_feed') && is_feed()) {
+            return '';
+        }
+        $cache = (array) get_option(self::OPT_CACHE, []);
+        $entry = $cache[$asin] ?? [];
+        $img   = $entry['img'] ?? null;
+        if (!$img || (time() - (int) $img['ts']) >= self::IMG_MAX) {
+            return '';
+        }
+        self::$used = true;
+        $max  = (int) $a['largeur'];
+        $alt  = trim((string) $a['alt']);
+        $html = '<img src="' . esc_url($img['url']) . '" alt="' . esc_attr($alt !== '' ? $alt : 'Photo du produit') . '"'
+            . ($img['w'] > 0 && $img['h'] > 0 ? ' width="' . (int) $img['w'] . '" height="' . (int) $img['h'] . '"' : '')
+            . ' loading="lazy" decoding="async" style="max-width:' . ($max > 0 ? 'min(100%,' . $max . 'px)' : '100%') . ';height:auto">';
+        if ($a['lien'] !== '0') {
+            $html = '<a href="' . esc_url(self::fallback_url($asin, $entry)) . '" target="_blank" rel="sponsored nofollow noopener">' . $html . '</a>';
+        }
+        // page servie depuis un cache : le script placé juste après retire la photo expirée avant son affichage
+        return '<span class="mcm-photo" data-img-exp="' . ((int) $img['ts'] + self::IMG_MAX) . '">' . $html . '</span>'
+            . '<script>(function(s){var e=s&&s.previousElementSibling;if(e&&Date.now()/1000>+e.getAttribute("data-img-exp"))e.remove();})(document.currentScript);</script>';
+    }
+
     public static function footer()
     {
         if (!self::$used) {
@@ -1386,6 +1495,8 @@ final class MCM_Prix
         }
         // Filet de sécurité si la page est servie depuis un cache de pages : un prix expiré bascule sur le lien.
         echo '<script>(function(){var n=Math.floor(Date.now()/1000);document.querySelectorAll(".mcm-prix[data-exp]").forEach(function(e){if(n>parseInt(e.getAttribute("data-exp"),10)){e.innerHTML=e.getAttribute("data-fb");e.classList.add("mcm-prix--repli");}});})();</script>';
+        // photos : second contrôle, y compris quand la page est restaurée par le navigateur (retour arrière, onglet resté ouvert)
+        echo '<script>(function(){function c(){document.querySelectorAll(".mcm-photo[data-img-exp]").forEach(function(e){if(Date.now()/1000>+e.getAttribute("data-img-exp"))e.remove();});}c();window.addEventListener("pageshow",c);document.addEventListener("visibilitychange",c);})();</script>';
     }
 
     /* ------------------------------------------------------------------ */
@@ -1418,6 +1529,7 @@ final class MCM_Prix
         $ver                = isset($in['version']) ? (string) $in['version'] : '3.2';
         $out['version']     = isset(self::TOKEN_ENDPOINTS[$ver]) ? $ver : '3.2';
         $out['purge_cache'] = !empty($in['purge_cache']) ? '1' : '0';
+        $out['photos']      = !empty($in['photos']) ? '1' : '0';
 
         $fl = isset($in['fallback_label']) ? trim(sanitize_text_field($in['fallback_label'])) : $old['fallback_label'];
         $out['fallback_label'] = $fl !== '' ? $fl : 'Voir l’offre';
@@ -1521,10 +1633,12 @@ final class MCM_Prix
     {
         self::guard('mcm_prix_rescan');
         global $wpdb;
-        $rows  = $wpdb->get_results("SELECT ID, post_content FROM {$wpdb->posts} WHERE post_content LIKE '%[prix %' AND post_status IN ('publish','draft','pending','private','future')");
+        $rows  = $wpdb->get_results("SELECT ID, post_content FROM {$wpdb->posts} WHERE (post_content LIKE '%[prix %' OR post_content LIKE '%[photo %') AND post_status IN ('publish','draft','pending','private','future')");
         $found = [];
         $posts = [];
+        $photo = [];
         foreach ($rows as $row) {
+            $photo += array_flip(self::photo_asins_in_content($row->post_content));
             foreach (self::asins_in_content($row->post_content) as $a) {
                 $found[$a]   = time();
                 $posts[$a][] = (int) $row->ID;
@@ -1537,6 +1651,10 @@ final class MCM_Prix
         foreach ($found as $a => $_) {
             $m          = isset($meta[$a]) && is_array($meta[$a]) ? $meta[$a] : [];
             $m['posts'] = array_slice($posts[$a], 0, 10);
+            unset($m['photo']);
+            if (isset($photo[$a])) {
+                $m['photo'] = 1;
+            }
             $new[$a]    = $m;
         }
         update_option(self::OPT_META, $new, false);
@@ -1764,6 +1882,9 @@ final class MCM_Prix
                     <tr><th>Cache de pages</th>
                         <td><label><input type="checkbox" name="<?php echo self::OPT_SETTINGS; ?>[purge_cache]" value="1" <?php checked($s['purge_cache'], '1'); ?>> Vider le cache de pages après chaque actualisation</label>
                             <p class="description">Facultatif. Sans cela, un prix périmé dans une page en cache bascule tout de même sur le lien de repli côté navigateur.</p></td></tr>
+                    <tr><th>Photos produit</th>
+                        <td><label><input type="checkbox" name="<?php echo self::OPT_SETTINGS; ?>[photos]" value="1" <?php checked($s['photos'], '1'); ?>> Afficher les photos avec le shortcode <code>[photo asin="..."]</code></label>
+                            <p class="description">Image hébergée par Amazon, retirée après 23 h sans actualisation. Avec un cache de pages, sa durée doit rester inférieure à 1 heure ou le cache doit être vidé après chaque actualisation.<?php if ($s['photos'] === '1') { $pc = self::photo_counts(); echo ' Photos : ' . (int) $pc['valid'] . ' affichables, ' . (int) $pc['expired'] . ' expirées, ' . (int) $pc['none'] . ' sans image.'; } ?></p></td></tr>
                 </table>
 
                 <h2>Textes affichés</h2>
