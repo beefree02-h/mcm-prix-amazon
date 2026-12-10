@@ -1,9 +1,9 @@
 {
-  "version": "1.6.0",
-  "package": "https://raw.githubusercontent.com/beefree02-h/mcm-prix-amazon/main/dist/mcm-prix-amazon-1.6.0.zip",
-  "sha256": "dcab78d65a9c1cb1b6630fe626bd8240018de7625fb23b1c2f21bae4388fe337",
+  "version": "1.7.0",
+  "package": "https://raw.githubusercontent.com/beefree02-h/mcm-prix-amazon/main/dist/mcm-prix-amazon-1.7.0.zip",
+  "sha256": "4e8ac860e6625245486e415a90a1153edca75f18ec536cdbd5fa202662240c5e",
   "homepage": "https://github.com/beefree02-h/mcm-prix-amazon",
   "requires": "5.8",
   "requires_php": "7.4",
-  "changelog": "- Photos produit : shortcode `[photo asin=\"...\"]`, désactivé par défaut (réglage « Photos produit »).\n- Image servie par Amazon, retirée après 23 h sans actualisation (côté serveur et côté navigateur), jamais dans les flux RSS.\n- Adresse de contrôle et bilan du lundi : nombre de photos affichables, expirées ou sans image."
+  "changelog": "- Recherche de produits par mots-clés : page Réglages > Recherche Amazon (marque, prix min et max, page) et route réservée aux administrateurs `mcm-prix/v1/search`.\n- Aucune note ni nombre d'avis n'est demandé à l'API."
 }

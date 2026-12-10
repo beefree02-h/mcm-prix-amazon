@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Prix Amazon Creators
  * Description: Affiche des prix Amazon actualisés via l'API Creators avec le shortcode [prix asin="..."]. Bascule automatiquement vers un lien simple si le prix n'est plus à jour. Mises à jour automatiques depuis GitHub.
- * Version:     1.6.0
+ * Version:     1.7.0
  * Requires PHP: 7.4
  * Requires at least: 5.8
  * License: GPL-2.0-or-later
@@ -16,7 +16,7 @@ if (!defined('ABSPATH')) {
 
 final class MCM_Prix
 {
-    const VERSION      = '1.6.0';
+    const VERSION      = '1.7.0';
     const REFRESH_CHOICES = [10, 15, 20, 30, 45, 55]; // minutes ; un prix reste valable 1 h (TTL)
     const SLUG         = 'mcm-prix-amazon';
 
@@ -143,6 +143,11 @@ final class MCM_Prix
             'methods'             => 'GET',
             'callback'            => [__CLASS__, 'rest_status'],
             'permission_callback' => [__CLASS__, 'rest_allowed'],
+        ]);
+        register_rest_route('mcm-prix/v1', '/search', [
+            'methods'             => 'GET',
+            'callback'            => [__CLASS__, 'rest_search'],
+            'permission_callback' => [__CLASS__, 'can_search'],
         ]);
     }
 
@@ -474,7 +479,14 @@ final class MCM_Prix
         if (self::opt('photos') === '1') {
             $body['resources'][] = 'images.primary.large';
         }
-        $r = wp_remote_post(self::API_BASE . '/catalog/v1/getItems', [
+        $data = self::api_post('getItems', $body, $token, $mkt);
+        return is_wp_error($data) ? $data : self::parse_response($data, $asins);
+    }
+
+    /** Envoie une requête à l'API et traduit les erreurs. Retourne le tableau décodé ou WP_Error. */
+    private static function api_post($operation, array $body, $token, $mkt)
+    {
+        $r = wp_remote_post(self::API_BASE . '/catalog/v1/' . $operation, [
             'timeout' => 20,
             'headers' => [
                 'Authorization' => 'Bearer ' . $token,
@@ -492,7 +504,7 @@ final class MCM_Prix
         self::count_call($code === 429);
 
         if ($code === 200 && is_array($data)) {
-            return self::parse_response($data, $asins);
+            return $data;
         }
 
         if ($code === 401) {
@@ -509,6 +521,164 @@ final class MCM_Prix
             $msg = $data['message'] ?? ($data['errors'][0]['message'] ?? '');
         }
         return new WP_Error('http', 'Réponse API HTTP ' . $code . ($msg !== '' ? ' : ' . mb_substr((string) $msg, 0, 200) : '.'));
+    }
+
+    /* ------------------------------------------------------------------ */
+    /* Recherche de produits (SearchItems)                                  */
+    /* ------------------------------------------------------------------ */
+
+    /**
+     * Recherche par mots-clés, 10 produits neufs au plus par page.
+     * $args : keywords (obligatoire), brand, min et max (euros), page (1 à 10).
+     * Retourne la liste des produits ou WP_Error. Aucune note ni nombre d'avis n'est demandé.
+     */
+    public static function api_search_items(array $args)
+    {
+        $keywords = trim((string) ($args['keywords'] ?? ''));
+        if ($keywords === '') {
+            return new WP_Error('keywords', 'Indiquez des mots-clés.');
+        }
+        $token = self::get_token();
+        if (is_wp_error($token)) {
+            return $token;
+        }
+        $mkt  = self::opt('marketplace');
+        $body = [
+            'keywords'    => mb_substr($keywords, 0, 100),
+            'marketplace' => $mkt,
+            'partnerTag'  => self::opt('partner_tag'),
+            'condition'   => 'New',
+            'itemCount'   => 10,
+            'itemPage'    => min(10, max(1, (int) ($args['page'] ?? 1))),
+            'resources'   => [
+                'itemInfo.title',
+                'itemInfo.byLineInfo',
+                'itemInfo.features',
+                'itemInfo.productInfo',
+                'itemInfo.technicalInfo',
+                'offersV2.listings.price',
+                'offersV2.listings.availability',
+                'offersV2.listings.condition',
+                'offersV2.listings.isBuyBoxWinner',
+                'offersV2.listings.merchantInfo',
+            ],
+        ];
+        $brand = trim((string) ($args['brand'] ?? ''));
+        if ($brand !== '') {
+            $body['brand'] = mb_substr($brand, 0, 60);
+        }
+        foreach (['min' => 'minPrice', 'max' => 'maxPrice'] as $k => $name) {
+            $v = (float) str_replace(',', '.', (string) ($args[$k] ?? ''));
+            if ($v > 0) {
+                $body[$name] = (int) round($v * 100); // l'API attend des centimes
+            }
+        }
+        $data = self::api_post('searchItems', $body, $token, $mkt);
+        return is_wp_error($data) ? $data : self::parse_search($data);
+    }
+
+    public static function parse_search(array $data)
+    {
+        $items = $data['searchResult']['items'] ?? [];
+        $out   = [];
+        foreach ((array) $items as $item) {
+            $asin = isset($item['asin']) ? strtoupper((string) $item['asin']) : '';
+            if (!preg_match('/^[A-Z0-9]{10}$/', $asin)) {
+                continue;
+            }
+            $offer  = self::extract_offer($item);
+            $seller = '';
+            foreach ((array) ($item['offersV2']['listings'] ?? []) as $l) {
+                if ($seller === '' || !empty($l['isBuyBoxWinner'])) {
+                    $seller = (string) ($l['merchantInfo']['name'] ?? $seller);
+                }
+            }
+            $info     = (array) ($item['itemInfo'] ?? []);
+            $features = array_values(array_filter(array_map('strval', (array) ($info['features']['displayValues'] ?? []))));
+            $details  = [];
+            foreach (['productInfo', 'technicalInfo'] as $group) {
+                foreach ((array) ($info[$group] ?? []) as $field) {
+                    $label = $field['label'] ?? '';
+                    $value = $field['displayValue'] ?? implode(', ', array_filter((array) ($field['displayValues'] ?? []), 'is_scalar'));
+                    if (is_string($label) && $label !== '' && is_scalar($value) && (string) $value !== '') {
+                        $details[] = $label . ' : ' . $value . (isset($field['unit']) ? ' ' . $field['unit'] : '');
+                    }
+                }
+            }
+            $out[] = [
+                'asin'     => $asin,
+                'title'    => (string) ($info['title']['displayValue'] ?? ''),
+                'brand'    => (string) ($info['byLineInfo']['brand']['displayValue'] ?? ''),
+                'price'    => $offer ? ($offer['display'] !== '' ? $offer['display'] : (string) $offer['amount']) : '',
+                'amount'   => $offer ? $offer['amount'] : null,
+                'seller'   => $seller,
+                'features' => $features,
+                'details'  => $details,
+                'url'      => (string) ($item['detailPageURL'] ?? ''),
+            ];
+        }
+        return $out;
+    }
+
+    public static function rest_search($request)
+    {
+        $res = self::api_search_items([
+            'keywords' => sanitize_text_field((string) $request->get_param('q')),
+            'brand'    => sanitize_text_field((string) $request->get_param('brand')),
+            'min'      => sanitize_text_field((string) $request->get_param('min')),
+            'max'      => sanitize_text_field((string) $request->get_param('max')),
+            'page'     => (int) $request->get_param('page'),
+        ]);
+        if (is_wp_error($res)) {
+            return $res;
+        }
+        return rest_ensure_response(['count' => count($res), 'items' => $res]);
+    }
+
+    public static function can_search()
+    {
+        return current_user_can('manage_options');
+    }
+
+    public static function render_search()
+    {
+        if (!current_user_can('manage_options')) {
+            return;
+        }
+        $get = function ($k) {
+            return isset($_GET[$k]) ? sanitize_text_field(wp_unslash($_GET[$k])) : '';
+        };
+        $q    = $get('q');
+        $res  = null;
+        if ($q !== '' && isset($_GET['_wpnonce']) && wp_verify_nonce($get('_wpnonce'), 'mcm_prix_search')) {
+            $res = self::api_search_items(['keywords' => $q, 'brand' => $get('brand'), 'min' => $get('min'), 'max' => $get('max'), 'page' => (int) $get('p')]);
+        }
+        echo '<div class="wrap"><h1>Recherche de produits Amazon</h1>';
+        echo '<form method="get" action="' . esc_url(admin_url('options-general.php')) . '"><input type="hidden" name="page" value="mcm-prix-recherche">';
+        echo wp_nonce_field('mcm_prix_search', '_wpnonce', false, false);
+        echo ' <input type="search" name="q" class="regular-text" placeholder="Mots-clés (ex. jeu de tournevis)" value="' . esc_attr($q) . '" required>';
+        echo ' <input type="text" name="brand" placeholder="Marque" value="' . esc_attr($get('brand')) . '">';
+        echo ' <input type="text" name="min" size="7" placeholder="Prix min €" value="' . esc_attr($get('min')) . '">';
+        echo ' <input type="text" name="max" size="7" placeholder="Prix max €" value="' . esc_attr($get('max')) . '">';
+        echo ' <input type="number" name="p" min="1" max="10" style="width:70px" title="Page" value="' . esc_attr($get('p') !== '' ? $get('p') : '1') . '">';
+        echo ' <button class="button button-primary">Rechercher</button></form>';
+        if (is_wp_error($res)) {
+            echo '<div class="notice notice-error"><p>' . esc_html($res->get_error_message()) . '</p></div>';
+        } elseif (is_array($res)) {
+            echo '<p>' . count($res) . ' produit(s). Les prix affichés ici sont indicatifs : dans un article, utiliser le shortcode [prix].</p>';
+            echo '<table class="widefat striped"><thead><tr><th>ASIN</th><th>Produit</th><th>Prix</th><th>Vendeur</th><th>Caractéristiques</th></tr></thead><tbody>';
+            foreach ($res as $i) {
+                echo '<tr><td><code>' . esc_html($i['asin']) . '</code></td><td>';
+                echo $i['url'] !== '' ? '<a href="' . esc_url($i['url']) . '" target="_blank" rel="noopener">' . esc_html($i['title']) . '</a>' : esc_html($i['title']);
+                echo '<br><em>' . esc_html($i['brand']) . '</em></td><td>' . esc_html($i['price'] !== '' ? $i['price'] : '—') . '</td><td>' . esc_html($i['seller']) . '</td><td><ul>';
+                foreach (array_merge($i['features'], $i['details']) as $f) {
+                    echo '<li>' . esc_html($f) . '</li>';
+                }
+                echo '</ul></td></tr>';
+            }
+            echo '</tbody></table>';
+        }
+        echo '</div>';
     }
 
     /**
@@ -1506,6 +1676,7 @@ final class MCM_Prix
     public static function admin_menu()
     {
         add_options_page('Prix Amazon', 'Prix Amazon', 'manage_options', 'mcm-prix', [__CLASS__, 'render_admin']);
+        add_options_page('Recherche Amazon', 'Recherche Amazon', 'manage_options', 'mcm-prix-recherche', [__CLASS__, 'render_search']);
     }
 
     public static function register_settings()

@@ -1,5 +1,9 @@
 # Journal des versions
 
+## 1.7.0
+- Recherche de produits par mots-clés : page Réglages > Recherche Amazon (marque, prix min et max, page) et route réservée aux administrateurs `mcm-prix/v1/search`.
+- Aucune note ni nombre d'avis n'est demandé à l'API.
+
 ## 1.6.0
 - Photos produit : shortcode `[photo asin="..."]`, désactivé par défaut (réglage « Photos produit »).
 - Image servie par Amazon, retirée après 23 h sans actualisation (côté serveur et côté navigateur), jamais dans les flux RSS.

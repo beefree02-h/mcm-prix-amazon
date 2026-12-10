@@ -589,5 +589,29 @@ $run($ok($withImg));
 eval('function is_feed() { return true; }');
 check('flux RSS : pas de photo', MCM_Prix::photo_shortcode(['asin' => $A]) === '');
 
+
+// --- Recherche de produits (SearchItems) ------------------------------------------------
+$GLOBALS['__opts']['mcm_prix_settings'] = ['client_id' => 'amzn1.application-oa2-client.TEST', 'client_secret' => 'SECRET_TEST', 'partner_tag' => 'monchoixmalinfr-21', 'marketplace' => 'www.amazon.fr', 'version' => '3.2'];
+$GLOBALS['__trans'] = []; $GLOBALS['__calls'] = [];
+$found = $item('B005CMJZFC');
+$found['offersV2']['listings'][0]['merchantInfo'] = ['name' => 'Amazon'];
+$found['itemInfo'] = ['title' => ['displayValue' => 'Jeu <b>test</b>'], 'byLineInfo' => ['brand' => ['displayValue' => 'Stanley']], 'features' => ['displayValues' => ['7 tournevis']], 'productInfo' => ['color' => ['label' => 'Color', 'displayValue' => 'Noir']]];
+$GLOBALS['__http'] = [
+    ['code' => 200, 'body' => json_encode(['access_token' => 'TOK', 'expires_in' => 3600])],
+    ['code' => 200, 'body' => json_encode(['searchResult' => ['items' => [$found, ['asin' => 'xx']]]])],
+];
+$res = MCM_Prix::api_search_items(['keywords' => 'jeu de tournevis', 'min' => '10', 'max' => '35,50', 'page' => 99]);
+$call = end($GLOBALS['__calls']); $body = json_decode($call['args']['body'], true);
+check('recherche : adresse searchItems', $call['url'] === 'https://creatorsapi.amazon/catalog/v1/searchItems');
+check('recherche : prix en centimes, page bornée, neuf', $body['minPrice'] === 1000 && $body['maxPrice'] === 3550 && $body['itemPage'] === 10 && $body['condition'] === 'New');
+check('recherche : aucune note demandée', stripos(implode(',', $body['resources']), 'review') === false);
+check('recherche : un produit lu', is_array($res) && count($res) === 1 && $res[0]['asin'] === 'B005CMJZFC');
+check('recherche : prix, vendeur, marque', $res[0]['price'] === '379,99 €' && $res[0]['seller'] === 'Amazon' && $res[0]['brand'] === 'Stanley');
+check('recherche : caractéristiques', $res[0]['features'] === ['7 tournevis'] && $res[0]['details'] === ['Color : Noir']);
+check('recherche sans mots-clés refusée', is_wp_error(MCM_Prix::api_search_items(['keywords' => ' '])));
+$GLOBALS['__http'] = [['code' => 403, 'body' => '{"reason":"AssociateNotEligible"}']];
+$e = MCM_Prix::api_search_items(['keywords' => 'x']);
+check('recherche : inéligibilité signalée', is_wp_error($e) && $e->code === 'eligibility');
+
 echo "\n" . ($fail === 0 ? "TOUS LES TESTS PASSENT" : "$fail ÉCHEC(S)") . "\n";
 exit($fail === 0 ? 0 : 1);
