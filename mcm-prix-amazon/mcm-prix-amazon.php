@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Prix Amazon Creators
  * Description: Affiche des prix Amazon actualisés via l'API Creators avec le shortcode [prix asin="..."]. Bascule automatiquement vers un lien simple si le prix n'est plus à jour. Mises à jour automatiques depuis GitHub.
- * Version:     1.7.0
+ * Version:     1.7.1
  * Requires PHP: 7.4
  * Requires at least: 5.8
  * License: GPL-2.0-or-later
@@ -16,7 +16,7 @@ if (!defined('ABSPATH')) {
 
 final class MCM_Prix
 {
-    const VERSION      = '1.7.0';
+    const VERSION      = '1.7.1';
     const REFRESH_CHOICES = [10, 15, 20, 30, 45, 55]; // minutes ; un prix reste valable 1 h (TTL)
     const SLUG         = 'mcm-prix-amazon';
 
@@ -29,6 +29,7 @@ final class MCM_Prix
     const CRON_HOOK    = 'mcm_prix_refresh';
     const CRON_DIGEST  = 'mcm_prix_digest';
     const CRON_PILOT   = 'mcm_prix_pilot';   // alerte quotidienne centralisée (site pilote)
+    const CRON_RESCAN  = 'mcm_prix_rescan_auto'; // reconstruction quotidienne de la liste des ASIN
     const OPT_PILOT    = 'mcm_prix_pilot_state';
     const LOCK         = 'mcm_prix_lock';
     const UPD_CACHE    = 'mcm_prix_upd';
@@ -73,6 +74,7 @@ final class MCM_Prix
         add_action(self::CRON_HOOK, [__CLASS__, 'refresh_all']);
         add_action(self::CRON_DIGEST, [__CLASS__, 'cron_weekly']);
         add_action(self::CRON_PILOT, [__CLASS__, 'pilot_daily_alert']);
+        add_action(self::CRON_RESCAN, [__CLASS__, 'cron_rescan']);
         add_action('rest_api_init', [__CLASS__, 'register_rest']);
         add_action('shutdown', [__CLASS__, 'stall_check']);
         add_action('wp_mail_failed', [__CLASS__, 'on_mail_failed']);
@@ -111,6 +113,7 @@ final class MCM_Prix
         wp_clear_scheduled_hook(self::CRON_HOOK);
         wp_clear_scheduled_hook(self::CRON_DIGEST);
         wp_clear_scheduled_hook(self::CRON_PILOT);
+        wp_clear_scheduled_hook(self::CRON_RESCAN);
     }
 
     public static function cron_schedules($schedules)
@@ -233,6 +236,8 @@ final class MCM_Prix
             'cron_late_minutes'  => $next ? max(0, (int) floor((time() - $next) / 60)) : 0,
             'wp_cron_disabled'   => defined('DISABLE_WP_CRON') && DISABLE_WP_CRON,
             'asin_count'         => count((array) get_option(self::OPT_ASINS, [])),
+            'last_rescan'        => !empty($st['last_rescan']) ? wp_date('c', (int) $st['last_rescan']) : '',
+            'last_rescan_skip'   => (string) ($st['last_rescan_skip']['reason'] ?? ''),
             'missing'            => self::items_for_status($rep['missing'], 'm'),
             'deviations'         => self::items_for_status($rep['dev'], 'd'),
             'missing_count'      => count($rep['missing']),
@@ -292,6 +297,10 @@ final class MCM_Prix
             }
         } elseif (wp_next_scheduled(self::CRON_PILOT)) {
             wp_clear_scheduled_hook(self::CRON_PILOT);
+        }
+        if (!wp_next_scheduled(self::CRON_RESCAN)) {
+            // une fois par jour, la nuit ; l'heure varie d'un site à l'autre pour ne pas tout lancer en même temps
+            wp_schedule_event(strtotime('tomorrow 02:00') + (abs(crc32((string) home_url())) % 180) * 60, 'daily', self::CRON_RESCAN);
         }
         if (!wp_next_scheduled(self::CRON_DIGEST)) {
             wp_schedule_event(strtotime('next monday 07:00'), 'mcm_prix_weekly', self::CRON_DIGEST);
@@ -1800,22 +1809,42 @@ final class MCM_Prix
         self::back();
     }
 
-    public static function action_rescan()
+    /**
+     * Reconstruit la liste des ASIN suivis à partir du contenu actuel des articles : un produit retiré d'un article
+     * sort du suivi. $auto = true (tâche quotidienne) : garde-fous, la liste n'est pas modifiée si le résultat semble anormal.
+     * @return array{ok:bool,count?:int,removed?:array,reason?:string}
+     */
+    public static function rebuild_asins($auto = false)
     {
-        self::guard('mcm_prix_rescan');
         global $wpdb;
-        $rows  = $wpdb->get_results("SELECT ID, post_content FROM {$wpdb->posts} WHERE (post_content LIKE '%[prix %' OR post_content LIKE '%[photo %') AND post_status IN ('publish','draft','pending','private','future')");
+        $rows = $wpdb->get_results("SELECT ID, post_content FROM {$wpdb->posts} WHERE (post_content LIKE '%[prix %' OR post_content LIKE '%[photo %') AND post_status IN ('publish','draft','pending','private','future')");
+        if (!is_array($rows)) {
+            return ['ok' => false, 'reason' => 'lecture des articles impossible'];
+        }
         $found = [];
         $posts = [];
         $photo = [];
         foreach ($rows as $row) {
             $photo += array_flip(self::photo_asins_in_content($row->post_content));
             foreach (self::asins_in_content($row->post_content) as $a) {
-                $found[$a]   = time();
+                $found[$a]   = true;
                 $posts[$a][] = (int) $row->ID;
             }
         }
-        update_option(self::OPT_ASINS, $found, false);
+        $old = (array) get_option(self::OPT_ASINS, []);
+        if ($auto && $old) {
+            if (!$found) {
+                return ['ok' => false, 'reason' => 'aucun ASIN trouvé : liste conservée'];
+            }
+            if (count($old) >= 10 && count(array_diff_key($old, $found)) > count($old) / 2) {
+                return ['ok' => false, 'reason' => 'plus de la moitié des produits disparaîtraient : liste conservée, à vérifier à la main'];
+            }
+        }
+        $list = [];
+        foreach ($found as $a => $_) {
+            $list[$a] = isset($old[$a]) ? (int) $old[$a] : time();
+        }
+        update_option(self::OPT_ASINS, $list, false);
 
         $meta = (array) get_option(self::OPT_META, []);
         $new  = [];
@@ -1829,7 +1858,38 @@ final class MCM_Prix
             $new[$a]    = $m;
         }
         update_option(self::OPT_META, $new, false);
-        self::flash('Liste reconstruite : ' . count($found) . ' ASIN suivis.');
+
+        $removed = array_keys(array_diff_key($old, $found));
+        $st      = (array) get_option(self::OPT_STATUS, []);
+        $st['last_rescan']         = time();
+        $st['last_rescan_removed'] = array_slice($removed, 0, 20);
+        update_option(self::OPT_STATUS, $st, false);
+        return ['ok' => true, 'count' => count($found), 'removed' => $removed];
+    }
+
+    /** Tâche quotidienne : reconstruction automatique de la liste. */
+    public static function cron_rescan()
+    {
+        $r  = self::rebuild_asins(true);
+        $st = (array) get_option(self::OPT_STATUS, []);
+        if (!$r['ok']) {
+            $st['last_rescan_skip'] = ['ts' => time(), 'reason' => (string) $r['reason']];
+            update_option(self::OPT_STATUS, $st, false);
+        } elseif (isset($st['last_rescan_skip'])) {
+            unset($st['last_rescan_skip']);
+            update_option(self::OPT_STATUS, $st, false);
+        }
+    }
+
+    public static function action_rescan()
+    {
+        self::guard('mcm_prix_rescan');
+        $r = self::rebuild_asins(false);
+        if ($r['ok']) {
+            self::flash('Liste reconstruite : ' . $r['count'] . ' ASIN suivis' . ($r['removed'] ? ', ' . count($r['removed']) . ' retiré(s).' : '.'));
+        } else {
+            self::flash('Reconstruction impossible : ' . $r['reason'] . '.', 'error');
+        }
         self::back();
     }
 

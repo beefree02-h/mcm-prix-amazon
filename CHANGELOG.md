@@ -1,5 +1,10 @@
 # Journal des versions
 
+## 1.7.1
+- La liste des produits suivis est reconstruite automatiquement chaque nuit (vers 2 h à 5 h, heure variable selon le site) à partir du contenu des articles : un produit retiré d'un article sort tout seul du suivi, des relevés Amazon et de la liste « sans offre ».
+- Garde-fous : la reconstruction automatique ne modifie rien si aucun produit n'est trouvé ou si plus de la moitié de la liste disparaîtrait (le motif est conservé dans l'état du site). Le bouton « Reconstruire la liste des ASIN » reste disponible et indique le nombre de produits retirés.
+- Les dates d'enregistrement et les prix de référence des produits conservés sont gardés ; les photos (`[photo]`) restent prises en compte comme avant.
+
 ## 1.7.0
 - Recherche de produits par mots-clés : page Réglages > Recherche Amazon (marque, prix min et max, page) et route réservée aux administrateurs `mcm-prix/v1/search`.
 - Aucune note ni nombre d'avis n'est demandé à l'API.

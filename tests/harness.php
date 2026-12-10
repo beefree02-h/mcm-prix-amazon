@@ -613,5 +613,34 @@ $GLOBALS['__http'] = [['code' => 403, 'body' => '{"reason":"AssociateNotEligible
 $e = MCM_Prix::api_search_items(['keywords' => 'x']);
 check('recherche : inéligibilité signalée', is_wp_error($e) && $e->code === 'eligibility');
 
+// --- Reconstruction de la liste des ASIN (v1.7.1) ---
+class FakeWpdb { public $posts = 'wp_posts'; public $rows = []; function get_results($q) { return $this->rows; } }
+$GLOBALS['wpdb'] = new FakeWpdb();
+$mk = function ($asins) { $o = []; foreach ($asins as $i => $a) { $o[] = (object) ['ID' => 100 + $i, 'post_content' => '[prix asin="' . $a . '"]']; } return $o; };
+update_option('mcm_prix_asins', ['AAAAAAAAAA' => 1111, 'BBBBBBBBBB' => 2222]);
+update_option('mcm_prix_meta', ['AAAAAAAAAA' => ['ref' => 9.5, 'posts' => [7]], 'BBBBBBBBBB' => ['ref' => 5.0]]);
+$GLOBALS['wpdb']->rows = $mk(['AAAAAAAAAA', 'CCCCCCCCCC']);
+$r = MCM_Prix::rebuild_asins(false);
+$l = (array) get_option('mcm_prix_asins'); $m = (array) get_option('mcm_prix_meta');
+check('reconstruction : le produit retiré sort de la liste', $r['ok'] && !isset($l['BBBBBBBBBB']) && isset($l['AAAAAAAAAA'], $l['CCCCCCCCCC']) && $r['removed'] === ['BBBBBBBBBB']);
+check('reconstruction : date d\'enregistrement et référence conservées', $l['AAAAAAAAAA'] === 1111 && ($m['AAAAAAAAAA']['ref'] ?? null) === 9.5 && !isset($m['BBBBBBBBBB']));
+check('reconstruction : articles du produit mis à jour', ($m['AAAAAAAAAA']['posts'] ?? null) === [100]);
+$st = (array) get_option('mcm_prix_status'); check('reconstruction : dernier passage enregistré', !empty($st['last_rescan']) && ($st['last_rescan_removed'] ?? null) === ['BBBBBBBBBB']);
+// garde-fous de la tâche quotidienne
+$big = []; for ($i = 0; $i < 12; $i++) { $big[sprintf('X%09d', $i)] = 1; } update_option('mcm_prix_asins', $big);
+$GLOBALS['wpdb']->rows = $mk(['X000000000', 'X000000001', 'X000000002']);
+$r = MCM_Prix::rebuild_asins(true);
+check('garde-fou : plus de la moitié disparaît, liste conservée', !$r['ok'] && count((array) get_option('mcm_prix_asins')) === 12);
+$GLOBALS['wpdb']->rows = [];
+$r = MCM_Prix::rebuild_asins(true);
+check('garde-fou : aucun ASIN trouvé, liste conservée', !$r['ok'] && count((array) get_option('mcm_prix_asins')) === 12);
+MCM_Prix::cron_rescan(); $st = (array) get_option('mcm_prix_status');
+check('tâche quotidienne : le refus est consigné', !empty($st['last_rescan_skip']['reason']));
+$GLOBALS['wpdb']->rows = $mk(array_map(fn ($k) => $k, array_slice(array_keys($big), 0, 8)));
+$r = MCM_Prix::rebuild_asins(true);
+check('tâche quotidienne : 4 produits sur 12 retirés (moins de la moitié) : accepté', $r['ok'] && count($r['removed']) === 4 && count((array) get_option('mcm_prix_asins')) === 8);
+$GLOBALS['wpdb']->rows = $mk(['CCCCCCCCCC']); $r = MCM_Prix::rebuild_asins(false);
+check('reconstruction manuelle : sans garde-fou', $r['ok'] && array_keys((array) get_option('mcm_prix_asins')) === ['CCCCCCCCCC']);
+
 echo "\n" . ($fail === 0 ? "TOUS LES TESTS PASSENT" : "$fail ÉCHEC(S)") . "\n";
 exit($fail === 0 ? 0 : 1);

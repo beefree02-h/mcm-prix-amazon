@@ -1,9 +1,9 @@
 {
-  "version": "1.7.0",
-  "package": "https://raw.githubusercontent.com/beefree02-h/mcm-prix-amazon/main/dist/mcm-prix-amazon-1.7.0.zip",
-  "sha256": "4e8ac860e6625245486e415a90a1153edca75f18ec536cdbd5fa202662240c5e",
+  "version": "1.7.1",
+  "package": "https://raw.githubusercontent.com/beefree02-h/mcm-prix-amazon/main/dist/mcm-prix-amazon-1.7.1.zip",
+  "sha256": "77f04e9488f383dddd676c952c9acf3c0190737e26051dab14ccdff0113f5467",
   "homepage": "https://github.com/beefree02-h/mcm-prix-amazon",
   "requires": "5.8",
   "requires_php": "7.4",
-  "changelog": "- Recherche de produits par mots-clés : page Réglages > Recherche Amazon (marque, prix min et max, page) et route réservée aux administrateurs `mcm-prix/v1/search`.\n- Aucune note ni nombre d'avis n'est demandé à l'API."
+  "changelog": "- La liste des produits suivis est reconstruite automatiquement chaque nuit (vers 2 h à 5 h, heure variable selon le site) à partir du contenu des articles : un produit retiré d'un article sort tout seul du suivi, des relevés Amazon et de la liste « sans offre ».\n- Garde-fous : la reconstruction automatique ne modifie rien si aucun produit n'est trouvé ou si plus de la moitié de la liste disparaîtrait (le motif est conservé dans l'état du site). Le bouton « Reconstruire la liste des ASIN » reste disponible et indique le nombre de produits retirés.\n- Les dates d'enregistrement et les prix de référence des produits conservés sont gardés ; les photos (`[photo]`) restent prises en compte comme avant."
 }

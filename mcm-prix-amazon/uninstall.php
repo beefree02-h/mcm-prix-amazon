@@ -14,3 +14,4 @@ delete_transient('mcm_prix_lock');
 delete_transient('mcm_prix_upd');
 wp_clear_scheduled_hook('mcm_prix_refresh');
 wp_clear_scheduled_hook('mcm_prix_digest');
+wp_clear_scheduled_hook('mcm_prix_rescan_auto');
